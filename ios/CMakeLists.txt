@@ -59,7 +59,11 @@ set(SDL2MIXER_INSTALL OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(sdl2mixer)
 
 add_executable(gangqin MACOSX_BUNDLE "${GANGQIN_ROOT}/main.cpp")
-target_include_directories(gangqin PRIVATE "${sdl2_SOURCE_DIR}/include" "${sdl2ttf_SOURCE_DIR}")
+target_include_directories(gangqin PRIVATE
+    "${sdl2_SOURCE_DIR}/include"
+    "${sdl2ttf_SOURCE_DIR}"
+    "${sdl2mixer_SOURCE_DIR}/include"
+)
 target_link_libraries(gangqin PRIVATE gangqin_ttf SDL2_mixer::SDL2_mixer-static SDL2::SDL2-static freetype)
 if(TARGET SDL2::SDL2main)
   target_link_libraries(gangqin PRIVATE SDL2::SDL2main)
