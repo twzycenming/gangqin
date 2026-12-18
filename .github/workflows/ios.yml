@@ -1,0 +1,87 @@
+name: Gangqin iOS Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'main.cpp'
+      - 'src/**'
+      - 'ios/**'
+      - 'fonts/**'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gangqin-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check project files
+        run: |
+          test -f main.cpp || exit 1
+          test -f ios/CMakeLists.txt || exit 1
+
+      - name: Check build environment
+        run: |
+          cmake --version
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Configure iOS
+        run: |
+          cmake -S ios -B ios/build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iOS
+        run: |
+          cmake --build ios/build-ios \
+            --config Release \
+            -- -sdk iphoneos -quiet
+
+      - name: Locate application
+        run: |
+          find ios/build-ios -name "gangqin.app" -type d
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find ios/build-ios \
+            -name "gangqin.app" \
+            -type d | head -1)
+
+          test -n "$APP" || exit 1
+
+          mkdir -p out/Payload
+
+          ditto "$APP" out/Payload/gangqin.app
+
+          rm -rf out/Payload/gangqin.app/_CodeSignature
+
+          cd out
+
+          ditto -c -k --sequesterRsrc \
+            --keepParent Payload gangqin-ios.ipa
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gangqin-ios
+          path: |
+            out/gangqin-ios.ipa
+            out/Payload/gangqin.app
+          retention-days: 7
+          if-no-files-found: error
