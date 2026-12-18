@@ -2,7 +2,7 @@
 chcp 65001 >nul
 setlocal
 
-rem ??????????????????????
+rem Use this script folder as project root, no hardcoded drive paths
 cd /d "%~dp0"
 
 if exist "D:\msys64\mingw64\bin\g++.exe" set "PATH=D:\msys64\mingw64\bin;%PATH%"
