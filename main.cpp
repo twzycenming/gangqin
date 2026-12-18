@@ -1,4 +1,6 @@
+#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
 #define SDL_MAIN_HANDLED
+#endif
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <SDL2/SDL_mixer.h>
@@ -31,7 +33,19 @@ static void color(Color c){SDL_SetRenderDrawColor(ren,c.r,c.g,c.b,c.a);} static 
 static void text(const string&s,int x,int y,Color c,TTF_Font*f=nullptr,bool center=false){if(!f)f=font;if(!f||s.empty())return;SDL_Color cc{c.r,c.g,c.b,c.a};auto surf=TTF_RenderUTF8_Blended(f,s.c_str(),cc);if(!surf)return;auto tex=SDL_CreateTextureFromSurface(ren,surf);if(tex){SDL_Rect d{x-(center?surf->w/2:0),y,surf->w,surf->h};SDL_RenderCopy(ren,tex,nullptr,&d);SDL_DestroyTexture(tex);}SDL_FreeSurface(surf);}
 static string utf8(uint32_t cp){string o;if(cp<128)o+=char(cp);else if(cp<2048){o+=char(192|(cp>>6));o+=char(128|(cp&63));}else{o+=char(224|(cp>>12));o+=char(128|((cp>>6)&63));o+=char(128|(cp&63));}return o;}
 static void glyph(uint32_t cp,int x,int y,int h,Color c){if(!musicFont)return;SDL_Color fg{c.r,c.g,c.b,c.a};SDL_Surface* sf=TTF_RenderUTF8_Blended(musicFont,utf8(cp).c_str(),fg);if(!sf)return;SDL_Texture* tx=SDL_CreateTextureFromSurface(ren,sf);if(tx){int w=max(1,int(double(sf->w)*h/max(1,sf->h)));SDL_Rect r{x-w/2,y-h/2,w,h};SDL_RenderCopy(ren,tx,nullptr,&r);SDL_DestroyTexture(tx);}SDL_FreeSurface(sf);}
-static void ellipse(int x,int y,int rx,int ry,Color c){color(c);for(int yy=-ry;yy<=ry;yy++){double v=1.-double(yy*yy)/(ry*ry);int dx=int(rx*sqrt(max(0.,v)));SDL_RenderDrawLine(ren,x-dx,y+yy,x+dx,y+yy);}}
+static void ellipse(int x,int y,int rx,int ry,Color c){
+    color(c);const double a=-22.0*PI/180.0,ca=cos(a),sa=sin(a);
+    int bx=int(ceil(sqrt(rx*rx*ca*ca+ry*ry*sa*sa)));
+    int by=int(ceil(sqrt(rx*rx*sa*sa+ry*ry*ca*ca)));
+    for(int yy=-by;yy<=by;yy++){
+        int left=10000,right=-10000;
+        for(int xx=-bx;xx<=bx;xx++){
+            double u=xx*ca+yy*sa,v=-xx*sa+yy*ca;
+            if(u*u/(rx*rx)+v*v/(ry*ry)<=1.0){left=min(left,xx);right=max(right,xx);}
+        }
+        if(left<=right)SDL_RenderDrawLine(ren,x+left,y+yy,x+right,y+yy);
+    }
+}
 static void dot(int x,int y,Color c){ellipse(x,y,3,3,c);}
 static void numberAt(int n,SDL_Rect r,int y,Color c){text(to_string(n),r.x+r.w/2,y,c,small,true);}
 static bool hit(SDL_Rect r,int x,int y){return x>=r.x&&y>=r.y&&x<r.x+r.w&&y<r.y+r.h;}
@@ -72,6 +86,48 @@ static Uint32 nextAt=0,animAt=0;static int animPhase=25;
 static vector<pair<int,double>> sequence;static size_t seqPos=0;static int seqScale=0;static double beatMs=440;
 static map<int,vector<pair<int,double>>> imported;
 static SDL_Rect pianoRect{18,480,1134,175},notationRect{18,78,1134,150};
+static float pianoScroll=0.0f;
+#if defined(__IPHONEOS__)
+static bool touchScrolling=false;
+static float touchStartX=0,touchLastX=0;
+static bool touchDragged=false;
+static SDL_FingerID scrollingFinger=0;
+#endif
+static float whiteWidth(){
+#if defined(__IPHONEOS__)
+    return 57.0f;
+#else
+    return float(pianoRect.w)/36.0f;
+#endif
+}
+#if defined(__IPHONEOS__)
+static float pianoMaxScroll(){return max(0.0f,36.0f*whiteWidth()-pianoRect.w);}
+#endif
+static void setMobileLayout(){
+#if defined(__IPHONEOS__)
+    pianoRect={12,H-220,W-24,202};
+    notationRect={12,110,W-24,145};
+    int margin=12,gap=8,cw=max(100,(W-2*margin-5*gap)/6);
+    // The first selector stays visible in all modes.
+    combos[0].r={margin,52,cw*2+gap,42};
+    if(mode()!=2){
+        buttons[0].r={margin,265,cw,43};buttons[1].r={margin+cw+gap,265,cw,43};
+        buttons[2].r={margin+2*(cw+gap),265,cw*2+gap,43};
+        combos[1].r={margin+4*(cw+gap),265,cw,43};
+        combos[2].r={margin+5*(cw+gap),265,cw,43};
+        buttons[3].r={margin,319,cw*2+gap,43};
+        combos[3].r={margin+2*(cw+gap),319,cw*2+gap,43};
+        combos[4].r={margin+4*(cw+gap),319,cw,43};
+        buttons[4].r={margin+5*(cw+gap),319,cw,43};
+        buttons[5].r={margin,374,cw*2+gap,43};
+        buttons[6].r={margin+2*(cw+gap),374,cw,43};
+        buttons[7].r={margin+3*(cw+gap),374,cw*2+gap,43};
+        combos[5].r={margin+5*(cw+gap),374,cw,43};
+        buttons[8].r={margin,428,cw*2+gap,43};
+    }
+#endif
+}
+
 static void setNotation(int m,int d,string s){notationMidi=m;notationDegree=d;notationSpell=s;animPhase=0;animAt=SDL_GetTicks();}
 static void refreshMap(){int s=target>=0?currentScale:combos[2].selected-1;if(s<0){mapInfo="随机大调：训练前预览 C大调；开始后显示本题调式。";return;}mapInfo=string(scales[s])+"：";for(int i=0;i<7;i++)mapInfo+=to_string(i+1)+"="+spell[s][i]+"  ";}
 static void stopDemo(){playing=false;sequence.clear();seqPos=0;Mix_HaltChannel(0);active=-1;}
@@ -103,9 +159,52 @@ static void toggleMic(){if(micOn){stopMic();status="麦克风已关闭";return;}
 // Harmonic correlation over the last 8192 samples; no external FFT library required.
 static void pollMic(){if(!micOn||!capture||SDL_GetTicks()-micCheck<90)return;micCheck=SDL_GetTicks();Uint32 avail=SDL_GetQueuedAudioSize(capture);if(avail>65536){SDL_ClearQueuedAudio(capture);return;}if(avail<2048*sizeof(float))return;vector<float> incoming(avail/sizeof(float));Uint32 got=SDL_DequeueAudio(capture,incoming.data(),avail);incoming.resize(got/sizeof(float));micBuffer.insert(micBuffer.end(),incoming.begin(),incoming.end());if(micBuffer.size()>8192)micBuffer.erase(micBuffer.begin(),micBuffer.end()-8192);if(micBuffer.size()<8192)return;double rms=0;for(float v:micBuffer)rms+=v*v;rms=sqrt(rms/micBuffer.size());if(rms<.008){lastMic=-1;micStable=0;micEmitted=-1;return;} // Goertzel harmonic scoring
 int best=36;double bestScore=0;for(int m=36;m<=96;m++){double freq=440*pow(2.,(m-69)/12.),score=0;for(int k=1;k<=3;k++){double f=freq*k;if(f>captureSpec.freq*.48)continue;double omega=2*PI*f/captureSpec.freq,co=2*cos(omega),a=0,b=0;for(size_t i=0;i<micBuffer.size();i+=2){double z=micBuffer[i]*(.5-.5*cos(2*PI*i/8191))+co*a-b;b=a;a=z;}double power=sqrt(max(0.,a*a+b*b-co*a*b));score+=power/(k==1?1.0:k==2?1.82:3.57);}if(score>bestScore){bestScore=score;best=m;}}if(bestScore<.9)return;if(best==lastMic)micStable++;else{lastMic=best;micStable=1;}if(micStable>=3&&best!=micEmitted){micEmitted=best;active=hint=best;int s=combos[5].selected,d=degree(s,best);setNotation(best,d,d?spell[s][d-1]:names[best%12]);notationVisible=true;status="🎤 识别到 "+noteName(best)+" | "+scales[s]+"："+(d?"简谱 "+to_string(d):"调外音");}}
-static void initUI(){buttons.clear();combos.clear();combo({18,259,180,35},{"学习模式：显示音阶","考试模式：隐藏答案","弹奏模式"},[]{if(mode()==2){stopMic();stopDemo();target=-1;locked=false;active=hint=-1;performanceScale=max(0,combos[2].selected-1);int si=combos[3].selected;scoreNotes=imported.count(si)?imported[si]:(si==1?elise:canon);}notationVisible=mode()==0;refreshMap();});button({204,259,112,35},"▶ 开始训练",startTraining);button({322,259,83,35},"🔊 重听",[]{if(target>=0&&!playing)play(target);});button({411,259,152,35},"💡 显示正确琴键",showHint);combo({569,259,178,35},{"初级 C4-B4","进阶 C3-B5","挑战 61键 C2-C7"});combo({753,259,196,35},{"随机五种大调","C大调","D大调","E大调","F大调","G大调"},refreshMap);button({18,306,193,35},"▶ 播放当前大调音阶",scaleDemo);combo({217,306,236,35},{"卡侬（古典旋律节选）","致爱丽丝（主题节选）","天空之城（导入 MIDI）","梦中的婚礼（导入 MIDI）","Kiss the Rain（导入 MIDI）"});combo({459,306,115,35},{"C大调","D大调","E大调","F大调","G大调"});button({580,306,139,35},"♫ 播放示范曲",songDemo);button({725,306,161,35},"导入示范曲 MIDI",importMidi);button({892,306,124,35},"■ 停止示范",[]{stopDemo();status="示范播放已停止";});button({18,353,203,35},"🎤 开启/关闭麦克风",toggleMic);combo({360,353,145,35},{"C大调","D大调","E大调","F大调","G大调"});button({18,402,213,35},"🎹 显示/隐藏音阶位置",[]{if(mode()==0){mapVisible=!mapVisible;refreshMap();}});refreshMap();}
-static void drawPiano(){fill(pianoRect,{255,255,255});vector<int> whites;for(int m=36;m<=96;m++)if(!black(m))whites.push_back(m);double ww=double(pianoRect.w)/whites.size();int s=mode()==2?performanceScale:(target>=0?currentScale:max(0,combos[2].selected-1));for(size_t i=0;i<whites.size();i++){int m=whites[i];SDL_Rect r{pianoRect.x+int(i*ww),pianoRect.y,int(ceil(ww))+1,pianoRect.h};fill(r,hint==m?yellow:active==m?Color{134,239,172}:Color{255,255,255});border(r,{53,64,82});if(m%12==0)text(noteName(m),r.x+2,r.y+r.h-22,muted,small);if(combos[0].selected==0&&mapVisible&&s>=0){int d=degree(s,m);if(d)numberAt(d,r,r.y+r.h-59,{7,89,133});}}for(int m=36;m<=96;m++)if(black(m)){int prev=find(whites.begin(),whites.end(),m-1)-whites.begin();if(prev>=(int)whites.size())continue;SDL_Rect r{pianoRect.x+int((prev+1)*ww-ww*.32),pianoRect.y,int(ww*.64),int(pianoRect.h*.61)};fill(r,hint==m?yellow:active==m?green:Color{30,41,59});border(r,{15,23,42});if(combos[0].selected==0&&mapVisible&&s>=0){int d=degree(s,m);if(d)numberAt(d,r,r.y+r.h-28,{254,240,138});}}}
-static int keyAt(int x,int y){if(!hit(pianoRect,x,y))return -1;vector<int> whites;for(int m=36;m<=96;m++)if(!black(m))whites.push_back(m);double ww=double(pianoRect.w)/whites.size();for(int m=36;m<=96;m++)if(black(m)){int prev=find(whites.begin(),whites.end(),m-1)-whites.begin();SDL_Rect r{pianoRect.x+int((prev+1)*ww-ww*.32),pianoRect.y,int(ww*.64),int(pianoRect.h*.61)};if(hit(r,x,y))return m;}int i=int((x-pianoRect.x)/ww);return whites[clamp(i,0,(int)whites.size()-1)];}
+static void initUI(){buttons.clear();combos.clear();combo({18,259,180,35},{"学习模式：显示音阶","考试模式：隐藏答案","弹奏模式"},[]{if(mode()==2){stopMic();stopDemo();target=-1;locked=false;active=hint=-1;performanceScale=max(0,combos[2].selected-1);int si=combos[3].selected;scoreNotes=imported.count(si)?imported[si]:(si==1?elise:canon);}notationVisible=mode()==0;refreshMap();setMobileLayout();});button({204,259,112,35},"▶ 开始训练",startTraining);button({322,259,83,35},"🔊 重听",[]{if(target>=0&&!playing)play(target);});button({411,259,152,35},"💡 显示正确琴键",showHint);combo({569,259,178,35},{"初级 C4-B4","进阶 C3-B5","挑战 61键 C2-C7"});combo({753,259,196,35},{"随机五种大调","C大调","D大调","E大调","F大调","G大调"},refreshMap);button({18,306,193,35},"▶ 播放当前大调音阶",scaleDemo);combo({217,306,236,35},{"卡侬（古典旋律节选）","致爱丽丝（主题节选）","天空之城（导入 MIDI）","梦中的婚礼（导入 MIDI）","Kiss the Rain（导入 MIDI）"});combo({459,306,115,35},{"C大调","D大调","E大调","F大调","G大调"});button({580,306,139,35},"♫ 播放示范曲",songDemo);button({725,306,161,35},"导入示范曲 MIDI",importMidi);button({892,306,124,35},"■ 停止示范",[]{stopDemo();status="示范播放已停止";});button({18,353,203,35},"🎤 开启/关闭麦克风",toggleMic);combo({360,353,145,35},{"C大调","D大调","E大调","F大调","G大调"});button({18,402,213,35},"🎹 显示/隐藏音阶位置",[]{if(mode()==0){mapVisible=!mapVisible;refreshMap();}});refreshMap();}
+static void drawPiano(){
+    fill(pianoRect,{255,255,255});
+    SDL_RenderSetClipRect(ren,&pianoRect);
+    vector<int> whites;
+    for(int m=36;m<=96;m++)if(!black(m))whites.push_back(m);
+    float ww=whiteWidth();
+    int scale=mode()==2?performanceScale:(target>=0?currentScale:max(0,combos[2].selected-1));
+    for(size_t i=0;i<whites.size();i++){
+        int m=whites[i],x=pianoRect.x+int(i*ww-pianoScroll);
+        SDL_Rect r{x,pianoRect.y,int(ceil(ww))+1,pianoRect.h};
+        if(x+r.w<pianoRect.x||x>pianoRect.x+pianoRect.w)continue;
+        fill(r,hint==m?yellow:active==m?Color{134,239,172}:Color{255,255,255});border(r,{53,64,82});
+        if(m%12==0)text(noteName(m),r.x+4,r.y+r.h-22,muted,small);
+        if((mode()==2||(mode()==0&&mapVisible))&&scale>=0){int d=degree(scale,m);if(d)numberAt(d,r,r.y+r.h-59,{7,89,133});}
+    }
+    for(int m=36;m<=96;m++)if(black(m)){
+        int prev=int(find(whites.begin(),whites.end(),m-1)-whites.begin());
+        if(prev>=int(whites.size()))continue;
+        SDL_Rect r{pianoRect.x+int((prev+1)*ww-ww*.32f-pianoScroll),pianoRect.y,int(ww*.64f),int(pianoRect.h*.61f)};
+        if(r.x+r.w<pianoRect.x||r.x>pianoRect.x+pianoRect.w)continue;
+        fill(r,hint==m?yellow:active==m?green:Color{30,41,59});border(r,{15,23,42});
+        if((mode()==2||(mode()==0&&mapVisible))&&scale>=0){int d=degree(scale,m);if(d)numberAt(d,r,r.y+r.h-28,{254,240,138});}
+    }
+    SDL_RenderSetClipRect(ren,nullptr);
+#if defined(__IPHONEOS__)
+    if(pianoMaxScroll()>0){
+        SDL_Rect track{pianoRect.x,pianoRect.y+pianoRect.h-5,pianoRect.w,4};fill(track,{200,210,223});
+        int thumbW=max(28,int(pianoRect.w*pianoRect.w/(36*ww)));
+        int thumbX=pianoRect.x+int((pianoRect.w-thumbW)*pianoScroll/pianoMaxScroll());
+        fill({thumbX,track.y,thumbW,4},blue);
+    }
+#endif
+}
+static int keyAt(int x,int y){
+    if(!hit(pianoRect,x,y))return -1;
+    vector<int> whites;for(int m=36;m<=96;m++)if(!black(m))whites.push_back(m);
+    float ww=whiteWidth();float xx=x-pianoRect.x+pianoScroll;
+    for(int m=36;m<=96;m++)if(black(m)){
+        int prev=int(find(whites.begin(),whites.end(),m-1)-whites.begin());
+        if(prev>=int(whites.size()))continue;
+        float a=(prev+1)*ww-ww*.32f;
+        if(xx>=a&&xx<a+ww*.64f&&y<pianoRect.y+pianoRect.h*.61f)return m;
+    }
+    int i=clamp(int(xx/ww),0,int(whites.size())-1);return whites[i];
+}
 static void drawNotation(){
     fill(notationRect,{255,255,255});text("五线谱",notationRect.x+12,notationRect.y+7,muted,small);
     if(!notationVisible||notationMidi<0){text("播放后显示五线谱与简谱",W/2,notationRect.y+66,muted,font,true);return;}
@@ -134,7 +233,7 @@ static void drawNotation(){
     text(notationSpell+to_string(octave),notationRect.x+int(notationRect.w*.75),notationRect.y+113,muted,small);
 }
 static void drawScore(){
-    fill({18,78,max(200,W-36),max(180,H-300)},{255,255,255});
+    fill({18,110,max(200,W-36),max(180,pianoRect.y-118)},{255,255,255});
     text("弹奏模式  |  当前调式："+string(scales[performanceScale])+"  |  1-7 中音 / QWERTYU 低音 / ASDFGHJ 高音",32,88,ink,small);
     text("曲谱：卡侬（内置旋律节选）  |  鼠标点击琴键或使用键盘弹奏",32,116,muted,small);
     const auto& notes=scoreNotes.empty()?canon:scoreNotes;
@@ -156,23 +255,41 @@ static void drawUI(){
     fill({0,0,W,H},bg);
     text("钢琴听音辨键训练 V5.1 · SDL2",W/2,10,ink,big,true);
     if(mode()==2){
+        #if !defined(__IPHONEOS__)
         combos[0].r.y=40;
+#endif
         // Only the mode selector is shown in the upper controls area.
         drawScore();
         Combo &c=combos[0];fill(c.r,{255,255,255});border(c.r,{170,182,198});text(c.value(),c.r.x+6,c.r.y+8,ink,small);
+        #if !defined(__IPHONEOS__)
         text("弹奏调式："+string(scales[performanceScale])+"  （切回学习模式可选择调式）",220,267,muted,small);
+#endif
     }else{
+        #if !defined(__IPHONEOS__)
         combos[0].r.y=259;
+#endif
+        #if defined(__IPHONEOS__)
+        text(status,W/2,18,ink,small,true);
+#else
         text(status,W/2,47,ink,font,true);
+#endif
+        #if defined(__IPHONEOS__)
+        text("答对 "+to_string(correct)+" 题 · 尝试 "+to_string(attempts)+" 次",W-160,76,muted,small,true);
+#else
         text("答对 "+to_string(correct)+" 题 · 尝试 "+to_string(attempts)+" 次",W/2,229,muted,font,true);
+#endif
         drawNotation();
         for(auto &b:buttons){if(b.r.y==402)b.label=mapVisible?"隐藏音阶位置":"显示音阶位置";
             bool disable=(b.label.find("重听")!=string::npos||b.label.find("正确琴键")!=string::npos)&&(target<0||playing||micOn);
             fill(b.r,disable?Color{148,163,184}:blue);text(b.label,b.r.x+b.r.w/2,b.r.y+8,{255,255,255},small,true);
         }
         for(auto &c:combos){fill(c.r,{255,255,255});border(c.r,{170,182,198});text(c.value(),c.r.x+6,c.r.y+8,ink,small);text("▾",c.r.x+c.r.w-17,c.r.y+7,muted,small);}
+        #if !defined(__IPHONEOS__)
         text("识音简谱调式：",235,361,ink,small);text(mapInfo,242,409,muted,small);
+#endif
+        #if !defined(__IPHONEOS__)
         text("提示：黄色琴键是答案提示；绿色是你点击的琴键。",18,449,muted,small);
+#endif
     }
     drawPiano();
     for(size_t ci=0;ci<combos.size();ci++){auto &c=combos[ci];if(!c.opened||(mode()==2&&ci!=0))continue;
@@ -180,15 +297,102 @@ static void drawUI(){
     }
     SDL_RenderPresent(ren);
 }
-static string findFont(){vector<string> paths={"D:/gangqin/fonts/sun.ttf","fonts/sun.ttf","fonts/msyh.ttc","fonts/msyh.ttf","C:/Windows/Fonts/msyh.ttc","C:/Windows/Fonts/simhei.ttf","/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"};for(auto&p:paths){ifstream f(p);if(f.good())return p;}return "";}
-int main(int argc,char**argv){SDL_SetMainReady();if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_TIMER)<0){fprintf(stderr,"SDL_Init: %s\n",SDL_GetError());return 1;}if(TTF_Init()<0){fprintf(stderr,"TTF_Init: %s\n",TTF_GetError());return 1;}win=SDL_CreateWindow("钢琴听音辨键训练 V5.1 - SDL2",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,W,H,SDL_WINDOW_SHOWN|SDL_WINDOW_RESIZABLE);ren=SDL_CreateRenderer(win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!ren)ren=SDL_CreateRenderer(win,-1,SDL_RENDERER_SOFTWARE);string path=findFont();font=TTF_OpenFont(path.c_str(),18);small=TTF_OpenFont(path.c_str(),14);big=TTF_OpenFont(path.c_str(),29);
-string musicPath="D:/gangqin/fonts/Bravura.otf";
-if(!ifstream(musicPath).good())musicPath="fonts/Bravura.otf";
+static bool exists(const string& path){ifstream f(path,ios::binary);return f.good();}
+static string resourceFont(const string& filename){
+    vector<string> paths;
+    char* base=SDL_GetBasePath();
+    if(base){string root(base);SDL_free(base);paths.push_back(root+filename);paths.push_back(root+"Resources/"+filename);paths.push_back(root+"fonts/"+filename);}
+#if defined(_WIN32)
+    paths.push_back("D:/gangqin/fonts/"+filename);
+    paths.push_back("C:/Windows/Fonts/"+filename);
+#endif
+    paths.push_back("fonts/"+filename);
+    for(const auto& path:paths)if(exists(path))return path;
+    return "";
+}
+static string findFont(){string p=resourceFont("sun.ttf");if(!p.empty())return p;
+#if defined(_WIN32)
+    p=resourceFont("msyh.ttc");if(!p.empty())return p;
+#endif
+    return "";
+}
+static void pointerDown(int x,int y){
+    bool consumed=false;
+    for(auto &c:combos)if(c.opened){
+        int idx=(y-c.r.y-c.r.h)/30;
+        if(x>=c.r.x&&x<c.r.x+c.r.w&&y>=c.r.y+c.r.h&&idx>=0&&idx<(int)c.items.size()){
+            c.selected=idx;if(c.changed)c.changed();consumed=true;
+        }
+        c.opened=false;
+    }
+    if(consumed)return;
+    for(size_t ci=0;ci<combos.size();ci++){
+        auto &c=combos[ci];if(mode()==2&&ci!=0)continue;
+        if(hit(c.r,x,y)){c.opened=!c.opened;return;}
+    }
+    for(auto &b:buttons)if(mode()!=2&&hit(b.r,x,y)){if(b.action)b.action();return;}
+    int m=keyAt(x,y);if(m>=0){active=m;choose(m);}
+}
+int main(int argc,char**argv){
+#if defined(SDL_MAIN_HANDLED)
+    SDL_SetMainReady();
+#endif
+if(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_AUDIO|SDL_INIT_TIMER)<0){fprintf(stderr,"SDL_Init: %s\n",SDL_GetError());return 1;}if(TTF_Init()<0){fprintf(stderr,"TTF_Init: %s\n",TTF_GetError());return 1;}win=SDL_CreateWindow("钢琴听音辨键训练 V5.1 - SDL2",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,W,H,SDL_WINDOW_SHOWN|SDL_WINDOW_RESIZABLE
+#if defined(__IPHONEOS__)
+    |SDL_WINDOW_ALLOW_HIGHDPI|SDL_WINDOW_FULLSCREEN_DESKTOP
+#endif
+    );ren=SDL_CreateRenderer(win,-1,SDL_RENDERER_ACCELERATED|SDL_RENDERER_PRESENTVSYNC);if(!ren)ren=SDL_CreateRenderer(win,-1,SDL_RENDERER_SOFTWARE);
+    if(!win||!ren)return 1;
+#if defined(__IPHONEOS__)
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS,"0");
+#endif
+    #if defined(__IPHONEOS__)
+    // Fill landscape display while keeping logical height; wider screens show more controls.
+    int rw=0,rh=0;SDL_GetRendererOutputSize(ren,&rw,&rh);
+    W=max(1170,int(675.0*rw/max(1,rh)));H=675;
+    SDL_RenderSetLogicalSize(ren,W,H);
+#else
+    SDL_RenderSetLogicalSize(ren,1170,675);
+#endif
+    string path=findFont();font=TTF_OpenFont(path.c_str(),18);small=TTF_OpenFont(path.c_str(),14);big=TTF_OpenFont(path.c_str(),29);
+string musicPath=resourceFont("Bravura.otf");
 musicFont=TTF_OpenFont(musicPath.c_str(),64);
 if(!musicFont){SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"音乐字体","无法加载 Bravura.otf",win);return 2;}
-if(!font||!small||!big){SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"缺少字体","无法加载字体 D:\\gangqin\\fonts\\sun.ttf，请检查文件",win);return 2;}if(Mix_OpenAudio(audioRate,AUDIO_S16SYS,1,1024)<0){SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"音频初始化失败",Mix_GetError(),win);return 3;}initUI();scoreNotes=canon;bool running=true;while(running){SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_QUIT)running=false;if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED){W=e.window.data1;H=e.window.data2;pianoRect={18,H-195,max(200,W-36),175};notationRect.w=max(200,W-36);}if(e.type==SDL_KEYDOWN && !e.key.repeat){
+if(!font||!small||!big){SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"缺少字体","无法加载字体 D:\\gangqin\\fonts\\sun.ttf，请检查文件",win);return 2;}if(Mix_OpenAudio(audioRate,AUDIO_S16SYS,1,1024)<0){SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"音频初始化失败",Mix_GetError(),win);return 3;}initUI();setMobileLayout();scoreNotes=canon;bool running=true;while(running){SDL_Event e;while(SDL_PollEvent(&e)){if(e.type==SDL_QUIT)running=false;if(e.type==SDL_WINDOWEVENT&&e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED){
+#if !defined(__IPHONEOS__)
+    W=e.window.data1;H=e.window.data2;
+    SDL_RenderSetLogicalSize(ren,W,H);
+    pianoRect={18,H-195,max(200,W-36),175};notationRect.w=max(200,W-36);
+#endif
+}if(e.type==SDL_KEYDOWN && !e.key.repeat){
     int scale=mode()==2?performanceScale:(target>=0?currentScale:max(0,combos[2].selected-1));
     int m=keyToMidi(e.key.keysym.sym,scale);
     if(m>=36&&m<=96){active=m;choose(m);}
 }
-if(e.type==SDL_MOUSEBUTTONDOWN&&e.button.button==SDL_BUTTON_LEFT){int x=e.button.x,y=e.button.y;bool consumed=false;for(auto &c:combos)if(c.opened){int idx=(y-c.r.y-c.r.h)/30;if(x>=c.r.x&&x<c.r.x+c.r.w&&y>=c.r.y+c.r.h&&idx>=0&&idx<(int)c.items.size()){c.selected=idx;if(c.changed)c.changed();consumed=true;}c.opened=false;}if(consumed)continue;for(size_t ci=0;ci<combos.size();ci++){auto &c=combos[ci];if(mode()==2&&ci!=0)continue;if(hit(c.r,x,y)){c.opened=!c.opened;consumed=true;break;}}if(consumed)continue;for(auto &b:buttons)if(mode()!=2&&hit(b.r,x,y)){if(b.action)b.action();consumed=true;break;}if(consumed)continue;int m=keyAt(x,y);if(m>=0){active=m;choose(m);}}}Uint32 now=SDL_GetTicks();if(nextAt&&now>=nextAt){nextAt=0;if(playing)sequenceStep();else if(locked&&target>=0)nextQuestion();}if(animPhase<25&&now-animAt>=35){animPhase++;animAt=now;}pollMic();drawUI();SDL_Delay(12);}stopMic();Mix_HaltChannel(-1);for(auto &c:chunks)if(c)Mix_FreeChunk(c);Mix_CloseAudio();TTF_CloseFont(font);TTF_CloseFont(small);TTF_CloseFont(big);TTF_CloseFont(musicFont);SDL_DestroyRenderer(ren);SDL_DestroyWindow(win);TTF_Quit();SDL_Quit();return 0;}
+if(e.type==SDL_MOUSEBUTTONDOWN&&e.button.button==SDL_BUTTON_LEFT){
+#if !defined(__IPHONEOS__)
+    pointerDown(e.button.x,e.button.y);
+#endif
+}
+#if defined(__IPHONEOS__)
+if(e.type==SDL_FINGERDOWN||e.type==SDL_FINGERMOTION||e.type==SDL_FINGERUP){
+    int outputW=0,outputH=0;SDL_GetRendererOutputSize(ren,&outputW,&outputH);
+    float sx=outputW>0?float(outputW)/W:1.0f,sy=outputH>0?float(outputH)/H:1.0f;
+    float factor=min(sx,sy);
+    float ox=(outputW-W*factor)*0.5f,oy=(outputH-H*factor)*0.5f;
+    float x=(e.tfinger.x*outputW-ox)/factor,y=(e.tfinger.y*outputH-oy)/factor;
+    if(e.type==SDL_FINGERDOWN){
+        touchScrolling=hit(pianoRect,int(x),int(y));
+        touchStartX=touchLastX=x;touchDragged=false;
+        scrollingFinger=e.tfinger.fingerId;
+    }else if(e.tfinger.fingerId==scrollingFinger&&e.type==SDL_FINGERMOTION){
+        if(touchScrolling&&fabs(x-touchStartX)>12)touchDragged=true;
+        if(touchScrolling&&touchDragged)pianoScroll=clamp(pianoScroll+touchLastX-x,0.0f,pianoMaxScroll());
+        touchLastX=x;
+    }else if(e.tfinger.fingerId==scrollingFinger&&e.type==SDL_FINGERUP){
+        if(!touchDragged)pointerDown(int(x),int(y));
+        touchScrolling=false;
+    }
+}
+#endif
+}Uint32 now=SDL_GetTicks();if(nextAt&&now>=nextAt){nextAt=0;if(playing)sequenceStep();else if(locked&&target>=0)nextQuestion();}if(animPhase<25&&now-animAt>=35){animPhase++;animAt=now;}pollMic();drawUI();SDL_Delay(12);}stopMic();Mix_HaltChannel(-1);for(auto &c:chunks)if(c)Mix_FreeChunk(c);Mix_CloseAudio();TTF_CloseFont(font);TTF_CloseFont(small);TTF_CloseFont(big);TTF_CloseFont(musicFont);SDL_DestroyRenderer(ren);SDL_DestroyWindow(win);TTF_Quit();SDL_Quit();return 0;}
