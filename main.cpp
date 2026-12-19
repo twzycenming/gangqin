@@ -1,7 +1,11 @@
-#if !defined(__IPHONEOS__) && !defined(__ANDROID__)
+// __IPHONEOS__ is defined by SDL_platform.h, so it is not available before SDL.h is included.
+#if defined(__APPLE__) && defined(__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__)
+#define GANGQIN_IOS 1
+#endif
+#if !defined(GANGQIN_IOS) && !defined(__ANDROID__)
 #define SDL_MAIN_HANDLED
 #endif
-#if defined(__IPHONEOS__)
+#if defined(GANGQIN_IOS)
 
 #include <SDL.h>
 #include <SDL_ttf.h>
